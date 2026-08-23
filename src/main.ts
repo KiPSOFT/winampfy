@@ -194,6 +194,33 @@ let activeTrackUrl = "spotify:current";
 // leader flag has to be decided before the Webamp instance is created.
 let mediaIsLeader = false;
 
+// A queued track already has enough metadata to update Winamp immediately.
+// librespot normally follows with a TrackChanged event, but Loading/Playing
+// can arrive first (especially during shuffled automatic advances). Hydrate
+// any temporarily incomplete backend status from the persisted playlist so
+// the marquee never gets stranded on "Spotify — Parça yükleniyor" while the
+// new track is already audible.
+function withSavedTrackMetadata(status: PlayerStatus): PlayerStatus {
+  if (status.track_uri == null) return status;
+  if (status.track_title != null && status.artist != null && status.duration_ms != null) {
+    return status;
+  }
+
+  const identity = normaliseSpotifyIdentity(status.track_uri);
+  const track = loadSavedPlaylist().find(
+    (candidate) => normaliseSpotifyIdentity(candidate.url) === identity,
+  );
+  if (!track) return status;
+
+  return {
+    ...status,
+    track_title: status.track_title ?? track.metaData?.title ?? track.defaultName,
+    artist: status.artist ?? track.metaData?.artist ?? null,
+    duration_ms: status.duration_ms
+      ?? (track.duration > 0 ? Math.round(track.duration * 1000) : null),
+  };
+}
+
 class LibrespotMedia {
   private listeners = new Map<string, Set<MediaCallback>>();
   private context = new AudioContext();
@@ -300,7 +327,7 @@ class LibrespotMedia {
     this.pollInFlight = true;
     try {
       const previous = latestStatus;
-      latestStatus = await invoke<PlayerStatus>("player_status");
+      latestStatus = withSavedTrackMetadata(await invoke<PlayerStatus>("player_status"));
 
       if (latestStatus.state === "playing" && previous.state !== "playing") {
         this.emit("playing");
@@ -433,16 +460,16 @@ class LibrespotMedia {
         }
 
         const trackSequence = latestStatus.track_sequence;
-        latestStatus = {
+        latestStatus = withSavedTrackMetadata({
           ...latestStatus,
           state: "loading",
           message: "Parça yükleniyor",
           track_title: null,
           artist: null,
-          track_uri: null,
+          track_uri: url,
           duration_ms: null,
           position_ms: 0,
-        };
+        });
         this.emit("timeupdate");
         await invoke("player_load_uri", { uri: url, autoPlay });
         // The command has been accepted. Metadata can arrive later, but the
