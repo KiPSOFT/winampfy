@@ -103,7 +103,10 @@ ASSETS.mkdir(exist_ok=True)
 with zipfile.ZipFile(ASSETS/"Starter.wsz","w") as skin:
     for name,data in sorted({**{k+".BMP":v.bmp() for k,v in sheets.items()},
       "PLEDIT.TXT":b"[Text]\nNormal=#a4d4cb\nCurrent=#52f6bd\nNormalBG=#0a1919\nSelectedBG=#26343b\nFont=Arial\n"}.items()):
-        skin.writestr(zipfile.ZipInfo(name),data,compress_type=zipfile.ZIP_STORED)
+        item = zipfile.ZipInfo(name)
+        item.create_system = 3
+        item.external_attr = 0o100644 << 16
+        skin.writestr(item, data, compress_type=zipfile.ZIP_STORED)
 # A small original green meter icon, distinct from Winamp's proprietary mark.
 pixels=bytearray()
 for y in range(32):
