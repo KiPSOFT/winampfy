@@ -1,4 +1,4 @@
-# Winampfy GPUI · 0.5.0
+# Winampfy · 0.5.0
 
 Winampfy's primary desktop version is now the native Rust/GPUI player in
 [`gpui/`](gpui/README.md). It uses one shared player, skin engine, Spotify

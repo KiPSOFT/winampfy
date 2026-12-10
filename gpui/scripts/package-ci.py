@@ -18,7 +18,7 @@ ARCH = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}[p
 SDL2_REV = "79ec168f3c1e2fe27335cb8886439f7ef676fb49"
 PROJECTM_REV = "4967dc003e5206d7df3ff447287f7609c47d2343"
 PROJECTM_EVAL_REV = "e8c311e86f4d8c082e96e02b6a33525034eee6d4"
-ARCHIVE = f"winampfy-gpui-{VERSION}-{HOST}-{ARCH}"
+ARCHIVE = f"winampfy-{VERSION}-{HOST}-{ARCH}"
 JOBS = str(min(4, os.cpu_count() or 2))
 
 
@@ -142,15 +142,15 @@ def main():
         shutil.rmtree(pkg)
     pkg.mkdir()
     if HOST == "macos":
-        content = pkg / "Winampfy GPUI.app" / "Contents"
+        content = pkg / "Winampfy.app" / "Contents"
         binaries = content / "MacOS"
         resources = content / "Resources"
         import plistlib
         plist = {
             "CFBundleIdentifier": "com.kipsoft.winampfy.gpui",
-            "CFBundleExecutable": "winampfy-gpui",
-            "CFBundleName": "Winampfy GPUI",
-            "CFBundleDisplayName": "Winampfy GPUI",
+            "CFBundleExecutable": "winampfy",
+            "CFBundleName": "Winampfy",
+            "CFBundleDisplayName": "Winampfy",
             "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": VERSION,
             "CFBundleVersion": VERSION,
@@ -166,14 +166,14 @@ def main():
     helper_candidates = [helper_out / f"winampfy-milkdrop{suffix}",
                          helper_out / "Release" / f"winampfy-milkdrop{suffix}"]
     helper = next(p for p in helper_candidates if p.is_file())
-    player = binaries / f"winampfy-gpui{suffix}"
-    shutil.copy2(PROFILE / player.name, player)
+    player = binaries / f"winampfy{suffix}"
+    shutil.copy2(PROFILE / f"winampfy-gpui{suffix}", player)
     shutil.copy2(helper, binaries)
     copy_runtime(pm_install, sdl_install, binaries)
     pack_resources(resources)
     licenses(resources / "Licenses", projectm, sdl, vcpkg)
     (pkg / "README.txt").write_text(
-        "Open the .app on macOS, or run winampfy-gpui inside bin/ on Linux or Windows.\n"
+        "Open the .app on macOS, or run winampfy inside bin/ on Linux or Windows.\n"
         "Leave bin/ and Resources/ beside each other. The portable build includes an original starter skin.\n"
         "MilkDrop uses the replaceable shared projectM runtime next to the helper; upstream source archives accompany this build.\n"
         "Spotify connection is unofficial and requires a compatible account; it is not tested by CI.\n",
@@ -184,8 +184,8 @@ def main():
             if not dylib.is_symlink():
                 run("codesign", "--force", "--sign", "-", dylib)
         run("codesign", "--force", "--sign", "-", binaries / helper.name)
-        run("codesign", "--force", "--sign", "-", pkg / "Winampfy GPUI.app")
-        run("codesign", "--verify", "--strict", pkg / "Winampfy GPUI.app")
+        run("codesign", "--force", "--sign", "-", pkg / "Winampfy.app")
+        run("codesign", "--verify", "--strict", pkg / "Winampfy.app")
 
     run(player, "--skin-check", cwd=pkg)
     run(binaries / helper.name, "--self-test-follow", cwd=pkg)

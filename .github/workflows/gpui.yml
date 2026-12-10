@@ -1,4 +1,4 @@
-name: Winampfy GPUI 0.5 — desktop builds
+name: Winampfy — desktop builds
 
 on:
   push:
@@ -76,7 +76,7 @@ jobs:
       - name: Upload desktop package and native library sources
         uses: actions/upload-artifact@v7
         with:
-          name: winampfy-gpui-${{ matrix.target }}
+          name: winampfy-${{ matrix.target }}
           path: gpui/dist/*
           if-no-files-found: error
           retention-days: 14

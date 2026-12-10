@@ -1,4 +1,4 @@
-# Winampfy GPUI 0.5
+# Winampfy 0.5
 Native Rust/GPUI desktop player. The existing Tauri/Webamp project remains in
 the repository root; this preview is built independently from `gpui/`.
 
@@ -6,7 +6,7 @@ the repository root; this preview is built independently from `gpui/`.
 Pushes and PRs affecting GPUI run [.github/workflows/gpui.yml](../.github/workflows/gpui.yml).
 Download the portable archive for macOS arm64, Windows x64, or Linux x64
 from the run's **Artifacts**. The macOS bundle is ad-hoc signed, not notarized.
-On Windows/Linux launch `bin/winampfy-gpui` and leave the sibling `Resources/`
+On Windows/Linux launch `bin/winampfy` and leave the sibling `Resources/`
 folder in place. Linux needs a desktop (X11 or Wayland), Vulkan drivers,
 ALSA/OpenSSL and the system libraries used by GPUI/SDL2. The archive is built
 on Ubuntu 24.04, not a distribution-independent installer.

@@ -1,4 +1,4 @@
-# GPUI 0.5 desktop preview
+# Winampfy 0.5 desktop preview
 
 - Rust/GPUI player, resizable and optionally separate classic panels.
 - Spotify sign-in, search, playlist and liked-song import; persisted local queue.

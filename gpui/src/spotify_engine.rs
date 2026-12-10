@@ -31,7 +31,7 @@ use tokio::sync::RwLock;
 
 use librespot::protocol::context_page::ContextPage;
 
-const DEVICE_NAME: &str = "Winampfy GPUI";
+const DEVICE_NAME: &str = "Winampfy";
 const OAUTH_REDIRECT: &str = "http://127.0.0.1:8898/login";
 const AUDIO_CACHE_LIMIT: u64 = 256 * 1024 * 1024;
 const VISUALIZER_SAMPLE_LIMIT: usize = 2048;
