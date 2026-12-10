@@ -49,6 +49,16 @@ def cmake(src, out, *flags, install=None):
         run("cmake", "--install", out, "--config", "Release")
 
 
+def cmake_config_dir(prefix, *names):
+    # SDL2 installs under cmake/ on Windows and lib/cmake/SDL2 elsewhere.
+    matches = {
+        p.parent for name in names for p in prefix.rglob(name) if p.is_file()
+    }
+    if len(matches) != 1:
+        raise RuntimeError(f"Expected one CMake config for {names} under {prefix}, found {sorted(matches)}")
+    return matches.pop()
+
+
 def pack_resources(resources):
     resources.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / "assets" / "Starter.wsz", resources)
@@ -134,8 +144,8 @@ def main():
         "windows": [],
     }[HOST]
     cmake(ROOT / "visualizer", helper_out, *system, *rpath,
-          f"-DprojectM4_DIR={pm_install / 'lib/cmake/projectM4'}",
-          f"-DSDL2_DIR={sdl_install / 'lib/cmake/SDL2'}")
+          f"-DprojectM4_DIR={cmake_config_dir(pm_install, 'projectM4Config.cmake')}",
+          f"-DSDL2_DIR={cmake_config_dir(sdl_install, 'SDL2Config.cmake', 'sdl2-config.cmake')}")
 
     pkg = BUILD / ARCHIVE
     if pkg.exists():

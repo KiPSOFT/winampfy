@@ -3381,7 +3381,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 mod tests {
     use super::*;
 
-    fn write_test_skin(path: &Path, sprites: &[(&str, u32, u32, u32)], files: &[(&str, &[u8])]) {
+    pub(super) fn write_test_skin(
+        path: &Path,
+        sprites: &[(&str, u32, u32, u32)],
+        files: &[(&str, &[u8])],
+    ) {
         use std::io::Write;
         use zip::write::SimpleFileOptions;
         let mut zip = zip::ZipWriter::new(File::create(path).unwrap());

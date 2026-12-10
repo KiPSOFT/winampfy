@@ -535,12 +535,21 @@ mod tests {
 
     #[test]
     fn milkdrop_atlas_tracks_gen_and_non_gen_skin_sprites() {
-        let base = Path::new("fixtures/base-2.91.wsz");
-        let themes = [base, Path::new("fixtures/corsair.wsz")];
         let helper = std::env::var_os("WINAMPFY_MILKDROP_NATIVE_TEST");
         let dir = tempfile::tempdir().unwrap();
-        for (i, path) in themes.into_iter().enumerate() {
-            let skin = crate::load_skin(path, Some(base)).unwrap();
+        let base = dir.path().join("without-gen.wsz");
+        let with_gen = dir.path().join("with-gen.wsz");
+        crate::tests::write_test_base(&base);
+        crate::tests::write_test_skin(
+            &with_gen,
+            &[
+                ("MAIN.BMP", 275, 116, 0x102030),
+                ("GEN.BMP", 178, 86, 0x5294ab),
+            ],
+            &[],
+        );
+        for (i, path) in [&with_gen, &base].into_iter().enumerate() {
+            let skin = crate::load_skin(path, Some(&base)).unwrap();
             let frame = frame_atlas(&skin);
             assert_eq!(frame.dimensions(), (ATLAS_W, ATLAS_H));
             assert_eq!(skin.gen_art.is_some(), i == 0);
