@@ -2,7 +2,8 @@ name: Winampfy GPUI 0.5 — desktop builds
 
 on:
   push:
-    branches: [gpui, main]
+    branches: [main, gpui]
+    tags: ["v*"]
     paths: ['gpui/**', '.github/workflows/gpui.yml']
   pull_request:
     paths: ['gpui/**', '.github/workflows/gpui.yml']

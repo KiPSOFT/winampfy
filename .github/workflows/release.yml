@@ -1,10 +1,12 @@
-name: Build and release
+name: Legacy Tauri release (manual)
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
+    inputs:
+      confirm_legacy:
+        description: Build and publish the legacy Tauri version, not GPUI
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -12,6 +14,7 @@ concurrency:
 
 jobs:
   release:
+    if: ${{ inputs.confirm_legacy }}
     name: ${{ matrix.name }}
     permissions:
       contents: write
