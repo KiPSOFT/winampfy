@@ -43,3 +43,5 @@ gpui-macros = { path = "vendor/gpui-macros" }
 gpui = { path = "vendor/gpui" }
 
 gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
+# GPUI Linux uses unstable str::trim_prefix; keep the same behavior on stable.
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
