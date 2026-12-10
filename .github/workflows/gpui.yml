@@ -1,0 +1,81 @@
+name: Winampfy GPUI 0.5 — desktop builds
+
+on:
+  push:
+    branches: [gpui, main]
+    paths: ['gpui/**', '.github/workflows/gpui.yml']
+  pull_request:
+    paths: ['gpui/**', '.github/workflows/gpui.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpui-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS arm64, runner: macos-15, target: aarch64-apple-darwin }
+          - { name: Windows x64, runner: windows-2022, target: x86_64-pc-windows-msvc }
+          - { name: Linux x64, runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+    defaults:
+      run:
+        working-directory: gpui
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang pkg-config cmake ninja-build \
+            libfontconfig1-dev libfreetype-dev libwayland-dev wayland-protocols \
+            libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libx11-xcb-dev libxcb1-dev \
+            libxcb-randr0-dev libxcb-xfixes0-dev libxcb-shape0-dev libxcb-dri3-dev \
+            libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libxext-dev libxrender-dev \
+            libasound2-dev libssl-dev libzstd-dev libgl1-mesa-dev libegl1-mesa-dev libvulkan1 \
+            libudev-dev libdbus-1-dev
+      - name: Select Rust and formatter
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal --component rustfmt
+          rustup override set 1.99.0
+          rustc -vV
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gpui -> target
+          key: gpui-${{ matrix.target }}
+          cache-targets: false
+      - name: Check formatting and generated artwork
+        run: |
+          cargo fmt --check
+          python scripts/starter-skin.py
+          git diff --exit-code -- assets
+      - name: Test and build Rust
+        run: |
+          cargo test --locked --release
+          cargo build --locked --release
+      - name: Build native visualizer and package
+        run: python scripts/package-ci.py
+      - name: Upload desktop package and native library sources
+        uses: actions/upload-artifact@v7
+        with:
+          name: winampfy-gpui-${{ matrix.target }}
+          path: gpui/dist/*
+          if-no-files-found: error
+          retention-days: 14

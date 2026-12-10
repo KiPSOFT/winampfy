@@ -1,0 +1,17 @@
+MILKDROP_PRESET_VERSION=100
+[preset00]
+fRating=3.000
+fDecay=0.96
+fGammaAdj=1.3
+fWaveAlpha=1.2
+nWaveMode=0
+bAdditiveWaves=1
+bWaveThick=1
+wave_r=1
+wave_g=0.62
+wave_b=0.18
+zoom=1.015
+rot=0.02
+warp=0.16
+per_frame_1=rot=0.016+0.013*sin(time/3);
+per_frame_2=zoom=1.012+0.006*bass_att;

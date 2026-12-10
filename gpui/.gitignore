@@ -1,0 +1,7 @@
+/target/
+/fixtures/
+*.app/
+/smoke*
+.DS_Store
+/dist/
+__pycache__/
