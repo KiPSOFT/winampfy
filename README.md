@@ -7,18 +7,22 @@ window integration and packaging stay at the platform boundaries.
 
 ## Builds
 
-Download stable versions from [GitHub Releases](https://github.com/KiPSOFT/winampfy/releases).
+Download the DMG (Apple Silicon Mac), MSI (Windows x64), or AppImage (Linux x64)
+from [GitHub Releases](https://github.com/KiPSOFT/winampfy/releases). Portable
+archives are also available. The Mac app is ad-hoc signed, not notarized.
+On Linux, the AppImage requires an Ubuntu 24.04-compatible system; if FUSE is
+unavailable, run the AppImage with `--appimage-extract-and-run`.
 
 [Open the latest GPUI build on main](https://github.com/KiPSOFT/winampfy/actions/workflows/gpui.yml?query=branch%3Amain)
 and download the matching package under **Artifacts**:
 
 | Platform | Package |
 | --- | --- |
-| macOS | Apple Silicon (arm64), ad-hoc-signed .app |
-| Windows | x64 portable ZIP |
-| Linux | x64 portable tar.gz, built on Ubuntu 24.04 |
+| macOS | Apple Silicon (arm64) DMG and portable .app archive |
+| Windows | x64 MSI and portable ZIP |
+| Linux | x64 AppImage and portable tar.gz, built on Ubuntu 24.04 |
 
-These are CI test packages, not notarized installers or in-app updates.
+CI artifacts are for testing, not in-app updates.
 Spotify playback is unofficial and requires a compatible account. The portable
 archives include an original starter skin and two original MilkDrop presets;
 local skin and preset imports are supported.

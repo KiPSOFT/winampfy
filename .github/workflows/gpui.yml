@@ -45,7 +45,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang pkg-config cmake ninja-build \
+          sudo apt-get install -y build-essential clang pkg-config cmake ninja-build desktop-file-utils file \
             libfontconfig1-dev libfreetype-dev libwayland-dev wayland-protocols \
             libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libx11-xcb-dev libxcb1-dev \
             libxcb-randr0-dev libxcb-xfixes0-dev libxcb-shape0-dev libxcb-dri3-dev \
@@ -73,6 +73,14 @@ jobs:
           cargo build --locked --release
       - name: Build native visualizer and package
         run: python scripts/package-ci.py
+      - name: Build and verify native installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(dist/winampfy-*.zip dist/winampfy-*.tar.gz)
+          [[ ${#archives[@]} == 1 ]]
+          python scripts/package-installer.py "${archives[0]}" dist
       - name: Upload desktop package and native library sources
         uses: actions/upload-artifact@v7
         with:
@@ -112,6 +120,9 @@ jobs:
             "$mac/winampfy-$version-macos-arm64.tar.gz"
             "$win/winampfy-$version-windows-x64.zip"
             "$linux/winampfy-$version-linux-x64.tar.gz"
+            "$mac/winampfy-$version-macos-arm64.dmg"
+            "$win/winampfy-$version-windows-x64.msi"
+            "$linux/winampfy-$version-linux-x64.AppImage"
             "$linux/projectM-4.1.8-source.tar.gz"
             "$linux/projectM-eval-source.tar.gz"
           )
