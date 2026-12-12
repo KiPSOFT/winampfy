@@ -10,8 +10,9 @@ window integration and packaging stay at the platform boundaries.
 Download the DMG (Apple Silicon Mac), MSI (Windows x64), or AppImage (Linux x64)
 from [GitHub Releases](https://github.com/KiPSOFT/winampfy/releases). Portable
 archives are also available. The Mac app is ad-hoc signed, not notarized.
-On Linux, the AppImage requires an Ubuntu 24.04-compatible system; if FUSE is
-unavailable, run the AppImage with `--appimage-extract-and-run`.
+On Linux, the AppImage requires an Ubuntu 24.04-compatible system. MilkDrop
+uses the system OpenGL libraries (on Ubuntu, install `libopengl0` if missing).
+If FUSE is unavailable, run the AppImage with `--appimage-extract-and-run`.
 
 [Open the latest GPUI build on main](https://github.com/KiPSOFT/winampfy/actions/workflows/gpui.yml?query=branch%3Amain)
 and download the matching package under **Artifacts**:
