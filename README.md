@@ -1,4 +1,4 @@
-# Winampfy · 0.5.0
+# Winampfy · 0.5.1
 
 Winampfy's primary desktop version is now the native Rust/GPUI player in
 [`gpui/`](gpui/README.md). It uses one shared player, skin engine, Spotify
@@ -6,6 +6,8 @@ integration and MilkDrop helper across macOS, Windows, and Linux. OS-specific
 window integration and packaging stay at the platform boundaries.
 
 ## Builds
+
+Download stable versions from [GitHub Releases](https://github.com/KiPSOFT/winampfy/releases).
 
 [Open the latest GPUI build on main](https://github.com/KiPSOFT/winampfy/actions/workflows/gpui.yml?query=branch%3Amain)
 and download the matching package under **Artifacts**:

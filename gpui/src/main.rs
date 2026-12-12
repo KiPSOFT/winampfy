@@ -45,13 +45,14 @@ const MENU_GAP: f32 = 6.0;
 const SCROLL_Y: f32 = 20.0;
 const SCROLL_THUMB: f32 = 18.0;
 const ART_LIMIT: u64 = 8 * 1024 * 1024;
+const TRANSPORT_WIDTHS: [u32; 5] = [23, 23, 23, 23, 22];
 
 struct Skin {
     mini_spectrum: mini_spectrum::Theme,
     gen_art: Option<RgbaImage>,
     name: String,
     panel: Arc<RenderImage>,
-    controls: Arc<RenderImage>,
+    controls: Vec<[Arc<RenderImage>; 2]>,
     title: Arc<RenderImage>,
     title_inactive: Arc<RenderImage>,
     clutter: Option<Arc<RenderImage>>,
@@ -70,7 +71,7 @@ struct Skin {
     balance: Vec<Arc<RenderImage>>,
     balance_thumb: Arc<RenderImage>,
     toggles: Vec<[Arc<RenderImage>; 2]>,
-    eject: Arc<RenderImage>,
+    eject: [Arc<RenderImage>; 2],
     indicator: Vec<Arc<RenderImage>>,
     eq_panel: Arc<RenderImage>,
     eq_panel_inactive: Arc<RenderImage>,
@@ -599,6 +600,35 @@ fn playlist_font(data: &[u8]) -> String {
     }
 }
 
+fn control_art(
+    sheet: &RgbaImage,
+    x: u32,
+    width: u32,
+    height: u32,
+) -> io::Result<[Arc<RenderImage>; 2]> {
+    let up = subimage(sheet, x, 0, width, height)?;
+    let down = subimage(sheet, x, 18, width, height)
+        .ok()
+        .filter(|image| *image != up && image.pixels().any(|p| *p != *image.get_pixel(0, 0)))
+        .unwrap_or_else(|| {
+            RgbaImage::from_fn(width, height, |x, y| {
+                let mut p = *up.get_pixel(x.saturating_sub(1), y.saturating_sub(1));
+                let tint = if x == 0 || y == 0 {
+                    54
+                } else if x + 1 == width || y + 1 == height {
+                    10
+                } else {
+                    20
+                };
+                for c in &mut p.0[..3] {
+                    *c = c.saturating_sub(tint);
+                }
+                p
+            })
+        });
+    Ok([sprite(up), sprite(down)])
+}
+
 fn load_skin(path: &Path, base: Option<&Path>) -> Result<Skin, Box<dyn Error>> {
     let primary = zip_skin(path)?;
     let mut sheets = SkinSheets {
@@ -616,6 +646,15 @@ fn load_skin(path: &Path, base: Option<&Path>) -> Result<Skin, Box<dyn Error>> {
         )
     })?;
     let buttons = sheets.bitmap(&["cbuttons.bmp"], (136, 18))?;
+    let controls = TRANSPORT_WIDTHS
+        .iter()
+        .scan(0, |x, &width| {
+            let pair = control_art(&buttons, *x, width, 18);
+            *x += width;
+            Some(pair)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let eject = control_art(&buttons, 114, 22, 16)?;
     let primary_style = skin_file(&mut sheets.primary, "pledit.txt").ok();
     let base_style = sheets
         .base
@@ -703,8 +742,8 @@ fn load_skin(path: &Path, base: Option<&Path>) -> Result<Skin, Box<dyn Error>> {
             .to_string_lossy()
             .into_owned(),
         panel: sprite(subimage(&main, 0, 0, 275, 116)?),
-        controls: sprite(subimage(&buttons, 0, 0, 114, 18)?),
-        eject: sprite(subimage(&buttons, 114, 0, 22, 16)?),
+        controls,
+        eject,
         playlist_font: playlist_font(style),
         position: sprite(subimage(&position, 0, 0, 248, 10)?),
         position_thumb: sprite(subimage(&position, 248, 0, 29, 10)?),
@@ -939,9 +978,14 @@ struct Player {
     spotify_message: Option<String>,
     tracks: Vec<spotify_ui::Track>,
     selected_track: Option<usize>,
+    playlist_all_selected: bool,
+    playlist_selection_open: bool,
+    playlist_focus: FocusHandle,
     pending_track_scroll: Option<usize>,
     spotify_library: Option<WindowHandle<spotify_ui::Library>>,
     spotify_library_opening: bool,
+    spotify_connection: Option<WindowHandle<spotify_ui::Connection>>,
+    spotify_connection_opening: bool,
     about_window: Option<WindowHandle<about::Dialog>>,
     about_opening: bool,
     milkdrop: Option<milkdrop::Session>,
@@ -1260,6 +1304,7 @@ impl Player {
                         if answer.await.ok() == Some(1) {
                             let _ = this.update(cx, |view, cx| {
                                 view.tracks.clear();
+                                view.playlist_all_selected = false;
                                 view.selected_track = None;
                                 view.persist_playlist(cx);
                             });
@@ -1787,36 +1832,48 @@ impl Player {
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move()),
             )
             .child(
-                action_slot("eq-close", 264.0, 3.0, 9.0, 9.0).on_click(cx.listener(
+                skin_button("eq-close", (264.0, 3.0, 9.0, 9.0), None, None).on_click(cx.listener(
                     |view, _, window, cx| {
                         view.toggle_panel(Pane::Eq, window, cx);
                     },
                 )),
             )
             .child(
-                action_slot("eq-on", 14.0, 18.0, 26.0, 12.0)
-                    .child(img(self.skin.eq_on[usize::from(self.eq_on)].clone()).size_full())
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.eq_on = !view.eq_on;
-                        cx.notify();
-                    })),
+                skin_button(
+                    "eq-on",
+                    (14.0, 18.0, 26.0, 12.0),
+                    Some(&self.skin.eq_on[usize::from(self.eq_on)]),
+                    None,
+                )
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.eq_on = !view.eq_on;
+                    cx.notify();
+                })),
             )
             .child(
-                action_slot("eq-auto", 40.0, 18.0, 32.0, 12.0)
-                    .child(img(self.skin.eq_auto[usize::from(self.eq_auto)].clone()).size_full())
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.eq_auto = !view.eq_auto;
-                        cx.notify();
-                    })),
+                skin_button(
+                    "eq-auto",
+                    (40.0, 18.0, 32.0, 12.0),
+                    Some(&self.skin.eq_auto[usize::from(self.eq_auto)]),
+                    None,
+                )
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.eq_auto = !view.eq_auto;
+                    cx.notify();
+                })),
             )
             .child(
-                action_slot("eq-flat", 217.0, 18.0, 44.0, 12.0)
-                    .aria_label("Reset to flat")
-                    .child(img(self.skin.eq_presets.clone()).size_full())
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.bands = [0.5; 11];
-                        cx.notify();
-                    })),
+                skin_button(
+                    "eq-flat",
+                    (217.0, 18.0, 44.0, 12.0),
+                    Some(&self.skin.eq_presets),
+                    None,
+                )
+                .aria_label("Reset to flat")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.bands = [0.5; 11];
+                    cx.notify();
+                })),
             )
             .children(curve)
             .children(slots)
@@ -2171,6 +2228,10 @@ impl Player {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.is_spotify_ready() {
+            self.open_spotify_connection(Some(mode), window, cx);
+            return;
+        }
         if let Some(handle) = self.spotify_library {
             if handle
                 .update(cx, |view, window, cx| {
@@ -2201,6 +2262,41 @@ impl Player {
                 match result {
                     Ok(handle) => view.spotify_library = Some(handle),
                     Err(e) => view.spotify_message = Some(e.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_spotify_connection(
+        &mut self,
+        next: Option<spotify_ui::Mode>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let parent = window.window_handle();
+        if let Some(handle) = self.spotify_connection {
+            if handle
+                .update(cx, |view, window, cx| view.show(parent, next, window, cx))
+                .is_ok()
+            {
+                return;
+            }
+            self.spotify_connection = None;
+        }
+        if self.spotify_connection_opening {
+            return;
+        }
+        self.spotify_connection_opening = true;
+        let opening = spotify_ui::open_connection(cx.weak_entity(), parent, next, cx);
+        cx.spawn(async move |this, cx| {
+            let result = opening.await;
+            let _ = this.update(cx, |view, cx| {
+                view.spotify_connection_opening = false;
+                match result {
+                    Ok(handle) => view.spotify_connection = Some(handle),
+                    Err(error) => view.spotify_message = Some(error.to_string()),
                 }
                 cx.notify();
             });
@@ -2271,12 +2367,7 @@ impl Player {
             })
             .detach();
         }
-        let volume = (self.volume * 100.0).round() as u8;
-        let job = runtime.spawn(async move {
-            let status = spotify_engine::spotify_login(&engine).await?;
-            let _ = spotify_engine::player_set_volume(volume, &engine);
-            Ok(status)
-        });
+        let job = runtime.spawn(async move { spotify_engine::spotify_login(&engine).await });
         cx.spawn(async move |this, cx| {
             let result: Result<_, String> = job.await.map_err(|e| e.to_string()).and_then(|x| x);
             let _ = this.update(cx, |view, cx| {
@@ -2331,6 +2422,7 @@ impl Player {
     ) {
         if replace {
             self.tracks.clear();
+            self.playlist_all_selected = false;
             self.selected_track = None;
         }
         self.tracks.extend(
@@ -2344,7 +2436,46 @@ impl Player {
         self.persist_playlist(cx);
     }
 
+    fn select_all_playlist(&mut self, cx: &mut Context<Self>) {
+        let count = self.track_count();
+        self.playlist_all_selected = count != 0;
+        if self.selected_track.is_none() && !self.smoke && count != 0 {
+            self.selected_track = Some(0);
+        }
+        self.playlist_selection_open = false;
+        if self.smoke {
+            println!("gpui_select_all={count}");
+        }
+        cx.notify();
+    }
+
+    fn clear_playlist_selection(&mut self, cx: &mut Context<Self>) {
+        self.playlist_all_selected = false;
+        self.playlist_selection_open = false;
+        self.selected_track = None;
+        cx.notify();
+    }
+
+    fn playlist_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if is_playlist_select_all(&event.keystroke.key, event.keystroke.modifiers) {
+            self.select_all_playlist(cx);
+        } else if event.keystroke.key == "escape" && self.playlist_selection_open {
+            self.playlist_selection_open = false;
+            cx.notify();
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+    }
+
     fn remove_spotify_track(&mut self, cx: &mut Context<Self>) {
+        if self.playlist_all_selected {
+            self.tracks.clear();
+            self.selected_track = None;
+            self.playlist_all_selected = false;
+            self.persist_playlist(cx);
+            return;
+        }
         if let Some(index) = self
             .selected_track
             .filter(|index| *index < self.tracks.len())
@@ -2391,7 +2522,13 @@ impl Player {
         }
         if !self.is_spotify_ready() {
             if matches!(action, Transport::Play) {
-                self.open_spotify(spotify_ui::Mode::Songs, window, cx);
+                self.open_spotify_connection(None, window, cx);
+            } else if matches!(action, Transport::Pause | Transport::Stop) {
+                // Keep explicit user intent even while the session is reconnecting.
+                let _ = match action {
+                    Transport::Pause => engine::player_pause(&self.spotify),
+                    _ => engine::player_stop(&self.spotify),
+                };
             }
             return;
         }
@@ -2401,8 +2538,8 @@ impl Player {
             .unwrap_or_else(|| self.spotify_status.clone());
         let current = state
             .track_uri
-            .as_ref()
-            .and_then(|uri| self.tracks.iter().position(|t| &t.uri == uri));
+            .as_deref()
+            .and_then(|uri| playback_queue_row(&self.tracks, uri, self.spotify.queue_index()));
         let selected = self.selected_track.or(current);
         let result = match action {
             Transport::Play => {
@@ -2490,6 +2627,45 @@ fn action_slot(id: &'static str, x: f32, y: f32, w: f32, h: f32) -> gpui::Statef
         .aria_label(id)
         .cursor_pointer()
 }
+fn is_playlist_select_all(key: &str, modifiers: gpui::Modifiers) -> bool {
+    key.eq_ignore_ascii_case("a")
+        && (modifiers.platform || modifiers.control)
+        && !modifiers.alt
+        && !modifiers.shift
+        && !modifiers.function
+}
+
+// Paint the pressed layer last, over the skin, rather than coloring the
+// invisible hitbox behind it. GPUI clears grouped active state on mouse-up.
+fn skin_button(
+    id: &'static str,
+    bounds: (f32, f32, f32, f32),
+    up: Option<&Arc<RenderImage>>,
+    down: Option<&Arc<RenderImage>>,
+) -> gpui::Stateful<gpui::Div> {
+    let (x, y, w, h) = bounds;
+    action_slot(id, x, y, w, h)
+        .group(id)
+        .when_some(up, |d, image| d.child(img(image.clone()).size_full()))
+        .child(
+            div()
+                .id("pressed-art")
+                // The cursor makes GPUI register a hitbox even at opacity 0.
+                .cursor_pointer()
+                .absolute()
+                .left_0()
+                .top_0()
+                .size_full()
+                .opacity(0.)
+                .group_active(id, |d| d.opacity(1.))
+                .when_some(down, |d, image| d.child(img(image.clone()).size_full()))
+                .when(down.is_none(), |d| {
+                    d.bg(gpui::rgba(0x00000048))
+                        .border_1()
+                        .border_color(gpui::rgba(0x00000072))
+                }),
+        )
+}
 fn sample_track(index: usize) -> (String, &'static str) {
     let examples = [
         ("DJ Mike Llama - Llama Whippin' Intro", "0:05"),
@@ -2543,11 +2719,11 @@ impl Render for Player {
                 .into_any_element();
         }
         let transport_buttons = [
-            ("previous", 16.0, 23.0, Transport::Previous),
-            ("play", 39.0, 23.0, Transport::Play),
-            ("pause", 62.0, 23.0, Transport::Pause),
-            ("stop", 85.0, 23.0, Transport::Stop),
-            ("next", 108.0, 22.0, Transport::Next),
+            ("previous", Transport::Previous),
+            ("play", Transport::Play),
+            ("pause", Transport::Pause),
+            ("stop", Transport::Stop),
+            ("next", Transport::Next),
         ];
 
         let status = if self.deck.playing {
@@ -2609,11 +2785,15 @@ impl Render for Player {
                     .map(|index| {
                         let (selected, name, time) = if this.smoke {
                             let (name, time) = sample_track(index);
-                            (this.deck.track == index, name, time.to_string())
+                            (
+                                this.playlist_all_selected || this.deck.track == index,
+                                name,
+                                time.to_string(),
+                            )
                         } else {
                             let track = &this.tracks[index];
                             (
-                                this.selected_track == Some(index),
+                                this.playlist_all_selected || this.selected_track == Some(index),
                                 format!("{} - {}", track.artist, track.title),
                                 spotify_ui::duration(track.duration_ms),
                             )
@@ -2629,7 +2809,11 @@ impl Render for Player {
                             .w_full()
                             .px(px(2.0))
                             .gap(px(3.0))
-                            .bg(rgb(palette.background))
+                            .bg(rgb(if selected {
+                                palette.selected
+                            } else {
+                                palette.background
+                            }))
                             .text_color(rgb(if selected {
                                 palette.current
                             } else {
@@ -2639,6 +2823,9 @@ impl Render for Player {
                             .cursor_pointer()
                             .on_click(cx.listener(
                                 move |view, event: &gpui::ClickEvent, window, cx| {
+                                    view.playlist_focus.focus(window, cx);
+                                    view.playlist_all_selected = false;
+                                    view.playlist_selection_open = false;
                                     if view.smoke {
                                         view.deck.select(index);
                                         println!("gpui_selected_track={}", index + 1);
@@ -2676,14 +2863,6 @@ impl Render for Player {
             .h(px(116.0))
             .child(img(self.skin.panel.clone()).size_full())
             .child(
-                img(self.skin.controls.clone())
-                    .absolute()
-                    .left(px(16.0))
-                    .top(px(88.0))
-                    .w(px(114.0))
-                    .h(px(18.0)),
-            )
-            .child(
                 img(if focused && self.focused_pane == Pane::Main {
                     self.skin.title.clone()
                 } else {
@@ -2718,30 +2897,24 @@ impl Render for Player {
                     })),
             )
             .child(
-                div()
-                    .id("minimize-window")
-                    .role(Role::Button)
-                    .aria_label("Minimize")
-                    .absolute()
-                    .left(px(244.0))
-                    .top(px(3.0))
-                    .w(px(9.0))
-                    .h(px(9.0))
-                    .child(img(self.skin.minimize.clone()).size_full())
-                    .on_click(cx.listener(|view, _, window, _| view.minimize_player(window))),
+                skin_button(
+                    "minimize-window",
+                    (244.0, 3.0, 9.0, 9.0),
+                    Some(&self.skin.minimize),
+                    None,
+                )
+                .aria_label("Minimize")
+                .on_click(cx.listener(|view, _, window, _| view.minimize_player(window))),
             )
             .child(
-                div()
-                    .id("close-window")
-                    .role(Role::Button)
-                    .aria_label("Close")
-                    .absolute()
-                    .left(px(264.0))
-                    .top(px(3.0))
-                    .w(px(9.0))
-                    .h(px(9.0))
-                    .child(img(self.skin.close.clone()).size_full())
-                    .on_click(cx.listener(|view, _, _, cx| view.quit(cx))),
+                skin_button(
+                    "close-window",
+                    (264.0, 3.0, 9.0, 9.0),
+                    Some(&self.skin.close),
+                    None,
+                )
+                .aria_label("Close")
+                .on_click(cx.listener(|view, _, _, cx| view.quit(cx))),
             )
             .child(
                 div()
@@ -2825,7 +2998,7 @@ impl Render for Player {
                 (107.0, 57.0, 68.0, 13.0),
                 |view, x, _| {
                     view.volume = ((x - view.main_inset() - 114.0) / 54.0).clamp(0.0, 1.0);
-                    if !view.smoke && view.is_spotify_ready() {
+                    if !view.smoke {
                         let result = spotify_engine::player_set_volume(
                             (view.volume * 100.0).round() as u8,
                             &view.spotify,
@@ -2856,69 +3029,83 @@ impl Render for Player {
                 cx,
             ))
             .child(
-                action_slot("toggle-eq", 219.0, 58.0, 23.0, 12.0)
-                    .child(
-                        img(self.skin.toggles[2][usize::from(self.eq_visible)].clone()).size_full(),
-                    )
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.toggle_panel(Pane::Eq, window, cx);
-                    })),
+                skin_button(
+                    "toggle-eq",
+                    (219.0, 58.0, 23.0, 12.0),
+                    Some(&self.skin.toggles[2][usize::from(self.eq_visible)]),
+                    None,
+                )
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.toggle_panel(Pane::Eq, window, cx);
+                })),
             )
             .child(
-                action_slot("toggle-playlist", 242.0, 58.0, 23.0, 12.0)
-                    .child(
-                        img(self.skin.toggles[3][usize::from(self.list_visible)].clone())
-                            .size_full(),
-                    )
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.toggle_panel(Pane::Playlist, window, cx);
-                    })),
+                skin_button(
+                    "toggle-playlist",
+                    (242.0, 58.0, 23.0, 12.0),
+                    Some(&self.skin.toggles[3][usize::from(self.list_visible)]),
+                    None,
+                )
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.toggle_panel(Pane::Playlist, window, cx);
+                })),
             )
             .child(
-                action_slot("open-classic-skin", 136.0, 88.0, 22.0, 16.0)
-                    .child(img(self.skin.eject.clone()).size_full())
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        if view.smoke {
-                            view.choose_skin(cx);
-                        } else {
-                            view.open_spotify(spotify_ui::Mode::Songs, window, cx);
-                        }
-                    })),
+                skin_button(
+                    "open-classic-skin",
+                    (136.0, 88.0, 22.0, 16.0),
+                    Some(&self.skin.eject[0]),
+                    Some(&self.skin.eject[1]),
+                )
+                .on_click(cx.listener(|view, _, window, cx| {
+                    if view.smoke {
+                        view.choose_skin(cx);
+                    } else {
+                        view.open_spotify(spotify_ui::Mode::Songs, window, cx);
+                    }
+                })),
             )
             .child(
-                action_slot("shuffle", 164.0, 89.0, 47.0, 15.0)
-                    .child(img(self.skin.toggles[0][usize::from(self.shuffle)].clone()).size_full())
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.shuffle = !view.shuffle;
-                        view.spotify.set_queue_mode(view.shuffle, view.repeat);
-                        cx.notify();
-                    })),
+                skin_button(
+                    "shuffle",
+                    (164.0, 89.0, 47.0, 15.0),
+                    Some(&self.skin.toggles[0][usize::from(self.shuffle)]),
+                    None,
+                )
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.shuffle = !view.shuffle;
+                    view.spotify.set_queue_mode(view.shuffle, view.repeat);
+                    cx.notify();
+                })),
             )
             .child(
-                action_slot("repeat", 211.0, 89.0, 28.0, 15.0)
-                    .child(img(self.skin.toggles[1][usize::from(self.repeat)].clone()).size_full())
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.repeat = !view.repeat;
-                        view.spotify.set_queue_mode(view.shuffle, view.repeat);
-                        cx.notify();
-                    })),
+                skin_button(
+                    "repeat",
+                    (211.0, 89.0, 28.0, 15.0),
+                    Some(&self.skin.toggles[1][usize::from(self.repeat)]),
+                    None,
+                )
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.repeat = !view.repeat;
+                    view.spotify.set_queue_mode(view.shuffle, view.repeat);
+                    cx.notify();
+                })),
             )
-            .children(transport_buttons.into_iter().map(|(id, x, width, action)| {
-                div()
-                    .id(id)
-                    .role(Role::Button)
-                    .aria_label(id)
-                    .tab_stop(true)
-                    .absolute()
-                    .left(px(x))
-                    .top(px(88.0))
-                    .w(px(width))
-                    .h(px(18.0))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.transport(action, window, cx);
-                    }))
-            }));
+            .children(transport_buttons.into_iter().enumerate().scan(
+                16.0,
+                |x, (i, (id, action))| {
+                    let width = TRANSPORT_WIDTHS[i] as f32;
+                    let art = &self.skin.controls[i];
+                    let button =
+                        skin_button(id, (*x, 88.0, width, 18.0), Some(&art[0]), Some(&art[1]))
+                            .tab_stop(true)
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.transport(action, window, cx);
+                            }));
+                    *x += width;
+                    Some(button)
+                },
+            ));
 
         let dim = self.list_size;
         let list_w = dim.width() as f32;
@@ -2980,6 +3167,14 @@ impl Render for Player {
         .w(px(8.0))
         .h(px(rail_h));
         let frame = div()
+            .id("playlist-frame")
+            .track_focus(&self.playlist_focus)
+            .on_key_down(cx.listener(|view, event, _, cx| view.playlist_key(event, cx)))
+            .capture_any_mouse_down(cx.listener(|view, event: &MouseDownEvent, window, cx| {
+                if event.button == MouseButton::Left && !view.menu.open {
+                    view.playlist_focus.focus(window, cx);
+                }
+            }))
             .relative()
             .w(px(list_w))
             .h(px(list_h))
@@ -3045,11 +3240,11 @@ impl Render for Player {
                     ),
             )
             .child(
-                action_slot("playlist-close", list_w - 11.0, 3.0, 9.0, 9.0).on_click(cx.listener(
-                    |view, _, window, cx| {
+                skin_button("playlist-close", (list_w - 11.0, 3.0, 9.0, 9.0), None, None).on_click(
+                    cx.listener(|view, _, window, cx| {
                         view.toggle_panel(Pane::Playlist, window, cx);
-                    },
-                )),
+                    }),
+                ),
             )
             .child(
                 div()
@@ -3071,18 +3266,92 @@ impl Render for Player {
             )
             .when(!self.smoke, |d| {
                 d.child(
-                    action_slot("playlist-add-spotify", 11., list_h - 28., 23., 18.)
-                        .aria_label("Add from Spotify")
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.open_spotify(spotify_ui::Mode::Songs, window, cx);
-                        })),
+                    skin_button(
+                        "playlist-add-spotify",
+                        (11., list_h - 28., 23., 18.),
+                        None,
+                        None,
+                    )
+                    .aria_label("Add from Spotify")
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.open_spotify(spotify_ui::Mode::Songs, window, cx);
+                    })),
                 )
                 .child(
-                    action_slot("playlist-remove-track", 40., list_h - 28., 23., 18.)
-                        .aria_label("Remove selected track")
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.remove_spotify_track(cx);
-                        })),
+                    skin_button(
+                        "playlist-remove-track",
+                        (40., list_h - 28., 23., 18.),
+                        None,
+                        None,
+                    )
+                    .aria_label("Remove selection")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.remove_spotify_track(cx);
+                    })),
+                )
+            })
+            .child(
+                skin_button(
+                    "playlist-selection",
+                    (67., list_h - 28., 23., 18.),
+                    None,
+                    None,
+                )
+                .aria_label("Playlist selection")
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.playlist_focus.focus(window, cx);
+                    view.playlist_selection_open = !view.playlist_selection_open;
+                    cx.notify();
+                })),
+            )
+            .when(self.playlist_selection_open, |frame| {
+                frame.child(
+                    div()
+                        .id("playlist-selection-menu")
+                        .absolute()
+                        .left(px(63.))
+                        .top(px(list_h - 69.))
+                        .w(px(113.))
+                        .flex()
+                        .flex_col()
+                        .occlude()
+                        .border_1()
+                        .border_color(rgb(palette.normal))
+                        .bg(rgb(palette.background))
+                        .text_color(rgb(palette.normal))
+                        .font_family(self.skin.playlist_font.clone())
+                        .text_size(px(10.))
+                        .children(
+                            [("Select all", true), ("Select none", false)]
+                                .into_iter()
+                                .map(|(label, select)| {
+                                    div()
+                                        .id(label)
+                                        .role(Role::Button)
+                                        .aria_label(label)
+                                        .px(px(5.))
+                                        .h(px(18.))
+                                        .flex()
+                                        .items_center()
+                                        .hover(|d| {
+                                            d.bg(rgb(palette.selected))
+                                                .text_color(rgb(palette.current))
+                                        })
+                                        .active(|d| {
+                                            d.bg(rgb(palette.normal))
+                                                .text_color(rgb(palette.background))
+                                        })
+                                        .cursor_pointer()
+                                        .child(label)
+                                        .on_click(cx.listener(move |view, _, _, cx| {
+                                            if select {
+                                                view.select_all_playlist(cx);
+                                            } else {
+                                                view.clear_playlist_selection(cx);
+                                            }
+                                        }))
+                                }),
+                        ),
                 )
             })
             .child(self.grip(
@@ -3211,11 +3480,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut check = false;
     let mut smoke = false;
     let mut museum_check = false;
+    let mut tray_check = false;
     for argument in std::env::args_os().skip(1) {
         match argument.to_str() {
             Some("--skin-check") => check = true,
             Some("--museum-check") => museum_check = true,
             Some("--smoke") => smoke = true,
+            Some("--tray-check") if cfg!(target_os = "macos") => {
+                smoke = true;
+                tray_check = true;
+            }
             _ if skin_path.is_none() => skin_path = Some(argument.into()),
             _ => {
                 return Err(io::Error::other(
@@ -3260,7 +3534,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
-            if !smoke {
+            if !smoke || tray_check {
                 tray::install();
             }
             let bounds = Bounds::centered(None, prefs.size(), cx);
@@ -3275,6 +3549,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     ..Default::default()
                 },
                 move |window, cx| {
+                    window.set_window_title(tray::MAIN_WINDOW_TITLE);
                     cx.new(|cx: &mut Context<Player>| {
                         cx.observe_window_bounds(window, |player, window, cx| {
                             if let Some(session) =
@@ -3314,6 +3589,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                             spotify: {
                                 let engine = Arc::new(spotify_engine::PlayerState::new());
                                 engine.set_queue_mode(prefs.shuffle, prefs.repeat);
+                                let _ = spotify_engine::player_set_volume(
+                                    (prefs.volume * 100.0).round() as u8,
+                                    &engine,
+                                );
                                 engine
                             },
                             spotify_status: spotify_engine::PlayerStatus::default(),
@@ -3326,9 +3605,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 spotify_ui::load_queue()
                             },
                             selected_track: None,
+                            playlist_all_selected: false,
+                            playlist_selection_open: false,
+                            playlist_focus: cx.focus_handle(),
                             pending_track_scroll: None,
                             spotify_library: None,
                             spotify_library_opening: false,
+                            spotify_connection: None,
+                            spotify_connection_opening: false,
                             about_window: None,
                             about_opening: false,
                             milkdrop: None,
@@ -3373,6 +3657,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             )
             .detach_and_log_err(cx);
             cx.activate(true);
+            #[cfg(target_os = "macos")]
+            if tray_check {
+                tray::smoke(cx);
+            }
         });
     Ok(())
 }
@@ -3423,6 +3711,45 @@ mod tests {
             ],
             &[("PLEDIT.TXT", b"Normal=#0a0b0c\nNormalBG=#213243")],
         );
+    }
+
+    #[test]
+    fn classic_control_uses_pressed_row_or_synthesizes_feedback() {
+        let mut sheet = RgbaImage::from_pixel(24, 36, Rgba([210, 180, 160, 255]));
+        sheet.put_pixel(0, 18, Rgba([1, 2, 3, 255]));
+        let [up, down] = control_art(&sheet, 0, 23, 18).unwrap();
+        assert_eq!(&up.as_bytes(0).unwrap()[..4], &[160, 180, 210, 255]);
+        assert_eq!(&down.as_bytes(0).unwrap()[..4], &[3, 2, 1, 255]);
+        let mini = subimage(&sheet, 0, 0, 24, 18).unwrap();
+        let [up, down] = control_art(&mini, 0, 23, 18).unwrap();
+        assert_ne!(up.as_bytes(0), down.as_bytes(0));
+    }
+
+    #[test]
+    fn playlist_select_all_accepts_command_or_control_without_other_modifiers() {
+        assert!(is_playlist_select_all(
+            "a",
+            gpui::Modifiers {
+                platform: true,
+                ..Default::default()
+            }
+        ));
+        assert!(is_playlist_select_all(
+            "A",
+            gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            }
+        ));
+        assert!(!is_playlist_select_all("a", gpui::Modifiers::default()));
+        assert!(!is_playlist_select_all(
+            "a",
+            gpui::Modifiers {
+                control: true,
+                shift: true,
+                ..Default::default()
+            }
+        ));
     }
 
     #[test]

@@ -80,3 +80,46 @@ jobs:
           path: gpui/dist/*
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    name: Publish GitHub release
+    if: ${{ github.ref_type == 'tag' }}
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: winampfy-*
+          path: packages
+      - name: Publish verified desktop packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("gpui/Cargo.toml", "rb"))["package"]["version"])')"
+          [[ "$RELEASE_TAG" == "v$version" ]]
+          mac=packages/winampfy-aarch64-apple-darwin
+          win=packages/winampfy-x86_64-pc-windows-msvc
+          linux=packages/winampfy-x86_64-unknown-linux-gnu
+          assets=(
+            "$mac/winampfy-$version-macos-arm64.tar.gz"
+            "$win/winampfy-$version-windows-x64.zip"
+            "$linux/winampfy-$version-linux-x64.tar.gz"
+            "$linux/projectM-4.1.8-source.tar.gz"
+            "$linux/projectM-eval-source.tar.gz"
+          )
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+          done
+          notes=(--generate-notes)
+          if [[ -f "gpui/releases/$RELEASE_TAG.md" ]]; then
+            notes=(--notes-file "gpui/releases/$RELEASE_TAG.md")
+          fi
+          gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --title "Winampfy $version" "${notes[@]}"

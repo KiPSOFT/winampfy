@@ -4,25 +4,64 @@
 mod macos {
     use std::cell::RefCell;
 
-    use objc2::{AnyThread, MainThreadMarker, rc::Retained, runtime::Sel, sel};
+    use objc2::{
+        AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+        rc::Retained,
+        runtime::{AnyObject, Sel},
+        sel,
+    };
     use objc2_app_kit::{
         NSApplication, NSImage, NSMenu, NSMenuItem, NSSquareStatusItemLength, NSStatusBar,
-        NSStatusItem,
+        NSStatusItem, NSWindow,
     };
-    use objc2_foundation::{NSData, NSSize, NSString};
+    use objc2_foundation::{NSData, NSObject, NSSize, NSString};
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        struct StatusActions;
+
+        impl StatusActions {
+            #[unsafe(method(showWinampfy:))]
+            fn show_winampfy(&self, _sender: Option<&AnyObject>) {
+                show_main_window(&NSApplication::sharedApplication(self.mtm()));
+            }
+        }
+    );
 
     thread_local! {
-        static STATUS_ITEM: RefCell<Option<Retained<NSStatusItem>>> = const { RefCell::new(None) };
+        // NSMenuItem does not retain its target.
+        static STATUS_ITEM: RefCell<Option<(Retained<NSStatusItem>, Retained<StatusActions>)>> =
+            const { RefCell::new(None) };
+    }
+
+    fn main_window(app: &NSApplication) -> Option<Retained<NSWindow>> {
+        let title = NSString::from_str(super::MAIN_WINDOW_TITLE);
+        app.windows().iter().find(|window| window.title() == title)
+    }
+
+    fn show_main_window(app: &NSApplication) {
+        app.unhide(None);
+        if let Some(window) = main_window(app) {
+            // Unhide alone does not restore a window minimized to the Dock.
+            if window.isMiniaturized() {
+                window.deminiaturize(None);
+            }
+            window.makeKeyAndOrderFront(None);
+        }
+        // Match GPUI activation, including on systems older than macOS 14.
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
     }
 
     fn append_action(
         main: MainThreadMarker,
         menu: &NSMenu,
-        app: &NSApplication,
+        target: &AnyObject,
         title: &str,
         action: Sel,
     ) {
-        // The selectors are NSApplication actions taking a sender object.
+        // Each selector is an AppKit action taking a sender object.
         let menu_item = unsafe {
             NSMenuItem::initWithTitle_action_keyEquivalent(
                 main.alloc(),
@@ -31,9 +70,54 @@ mod macos {
                 &NSString::from_str(""),
             )
         };
-        // The shared application outlives the menu.
-        unsafe { menu_item.setTarget(Some(app)) };
+        // Both targets are retained for the lifetime of the status item.
+        unsafe { menu_item.setTarget(Some(target)) };
         menu.addItem(&menu_item);
+    }
+
+    pub(super) fn verify_step(step: usize) -> Result<(), &'static str> {
+        let main = MainThreadMarker::new().ok_or("not on main thread")?;
+        let app = NSApplication::sharedApplication(main);
+        let window = main_window(&app).ok_or("main window not found")?;
+        match step {
+            0 => {
+                app.hide(None);
+                return Ok(());
+            }
+            1 if !app.isHidden() => return Err("app did not hide"),
+            2 => {
+                if app.isHidden() || !window.isVisible() {
+                    return Err("Show did not restore the hidden app");
+                }
+                window.miniaturize(None);
+                return Ok(());
+            }
+            3 if !window.isMiniaturized() => return Err("window did not minimize"),
+            4 => {
+                return if !app.isHidden() && window.isVisible() && !window.isMiniaturized() {
+                    Ok(())
+                } else {
+                    Err("Show did not restore the minimized window")
+                };
+            }
+            _ => {}
+        }
+        let menu_item = STATUS_ITEM
+            .with_borrow(|slot| slot.as_ref()?.0.menu(main)?.itemAtIndex(0))
+            .ok_or("Show menu entry missing")?;
+        // Exercise the actual selector and target from the installed menu.
+        let sent = unsafe {
+            app.sendAction_to_from(
+                menu_item.action().ok_or("Show selector missing")?,
+                menu_item.target().as_deref(),
+                Some(&menu_item),
+            )
+        };
+        if sent {
+            Ok(())
+        } else {
+            Err("AppKit rejected Show menu action")
+        }
     }
 
     pub(super) fn install() {
@@ -49,7 +133,9 @@ mod macos {
             let app = NSApplication::sharedApplication(main);
             let menu = NSMenu::new(main);
             menu.setAutoenablesItems(false);
-            append_action(main, &menu, &app, "Show Winampfy", sel!(unhide:));
+            let actions: Retained<StatusActions> =
+                unsafe { msg_send![main.alloc::<StatusActions>(), init] };
+            append_action(main, &menu, &actions, "Show Winampfy", sel!(showWinampfy:));
             append_action(main, &menu, &app, "Hide Winampfy", sel!(hide:));
             menu.addItem(&NSMenuItem::separatorItem(main));
             append_action(main, &menu, &app, "Quit Winampfy", sel!(terminate:));
@@ -83,13 +169,34 @@ mod macos {
             } else {
                 eprintln!("Winampfy menu-bar status item was not visible");
             }
-            *slot = Some(item);
+            *slot = Some((item, actions));
         });
     }
 }
+
+pub(crate) const MAIN_WINDOW_TITLE: &str = "Winampfy";
 
 /// Call once from the GPUI application callback (main thread).
 pub(crate) fn install() {
     #[cfg(target_os = "macos")]
     macos::install();
+}
+
+/// Exercise the installed menu action in a temporary demo instance.
+#[cfg(target_os = "macos")]
+pub(crate) fn smoke(cx: &gpui::App) {
+    cx.spawn(async move |cx| {
+        for step in 0..5 {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(450))
+                .await;
+            if let Err(error) = macos::verify_step(step) {
+                eprintln!("tray_restore=failed step={step}: {error}");
+                std::process::exit(1);
+            }
+        }
+        println!("tray_restore=ok hidden=ok minimized=ok");
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
 }

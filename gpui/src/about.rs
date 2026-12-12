@@ -22,8 +22,8 @@ const YELLOW: u32 = 0xf1ed35;
 const GUIDE: [(&str, &str, &[&str]); 3] = [
     (
         "CONNECT SPOTIFY",
-        "Press Play or open the + button in the Playlist Editor. Choose Connect Spotify and complete sign-in in your browser.",
-        &["PLAY / +", "CONNECT SPOTIFY"],
+        "Press Play to open the Spotify connection window. Choose Connect Spotify and complete sign-in in your browser.",
+        &["PLAY", "CONNECT SPOTIFY"],
     ),
     (
         "ADD SONGS",

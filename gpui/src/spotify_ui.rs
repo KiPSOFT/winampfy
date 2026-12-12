@@ -176,6 +176,8 @@ use std::collections::HashSet;
 const PICKER_W: u32 = 525;
 const PICKER_H: u32 = 378;
 const TITLE_H: u32 = 20;
+const CONNECT_W: u32 = 375;
+const CONNECT_H: u32 = 166;
 
 #[derive(Clone)]
 struct Theme {
@@ -298,11 +300,17 @@ impl Theme {
             button
                 .cursor_pointer()
                 .hover(|d| d.bg(rgb(blend(bg, fg, 13))))
+                .active(|d| {
+                    d.bg(rgb(blend(bg, 0x000000, 26)))
+                        .border_color(rgb(self.edge_light))
+                        .pt(px(1.))
+                        .pl(px(9.))
+                })
         } else {
             button.opacity(0.5)
         }
     }
-    fn chrome(&self) -> Div {
+    fn chrome(&self, width: u32, height: u32) -> Div {
         let mut top = div()
             .absolute()
             .top_0()
@@ -311,8 +319,8 @@ impl Theme {
             .h(px(TITLE_H as f32));
         top = top
             .child(place(&self.frame[0], 0., 0., 25., 20.))
-            .child(place(&self.frame[2], (PICKER_W - 25) as f32, 0., 25., 20.));
-        for x in (25..PICKER_W - 25).step_by(25) {
+            .child(place(&self.frame[2], (width - 25) as f32, 0., 25., 20.));
+        for x in (25..width - 25).step_by(25) {
             top = top.child(place(&self.frame[1], x as f32, 0., 25., 20.));
         }
         let mut rim = div()
@@ -320,14 +328,14 @@ impl Theme {
             .left_0()
             .top(px(TITLE_H as f32))
             .w_full()
-            .h(px((PICKER_H - TITLE_H) as f32))
+            .h(px((height - TITLE_H) as f32))
             .overflow_hidden();
-        for y in (0..PICKER_H - TITLE_H).step_by(29) {
+        for y in (0..height - TITLE_H).step_by(29) {
             rim = rim
                 .child(place(&self.frame[3], 0., y as f32, 12., 29.))
                 .child(place(
                     &self.frame[4],
-                    (PICKER_W - 20) as f32,
+                    (width - 20) as f32,
                     y as f32,
                     20.,
                     29.,
@@ -340,7 +348,7 @@ impl Theme {
             .w_full()
             .h(px(5.))
             .overflow_hidden();
-        for x in (0..PICKER_W).step_by(25) {
+        for x in (0..width).step_by(25) {
             bottom = bottom.child(place(&self.frame[5], x as f32, -30., 25., 38.));
         }
         div()
@@ -746,6 +754,217 @@ fn eligible_tracks(current: &[Track], incoming: Vec<Track>, replace: bool) -> Ve
         .collect()
 }
 
+// Connection is independent of the playlist editor. Opening it does not launch
+// OAuth or start playback; either operation needs its own explicit user action.
+pub(crate) struct Connection {
+    player: WeakEntity<Player>,
+    parent: AnyWindowHandle,
+    focus: FocusHandle,
+    next: Option<Mode>,
+}
+
+impl Connection {
+    pub(crate) fn show(
+        &mut self,
+        parent: AnyWindowHandle,
+        next: Option<Mode>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.parent = parent;
+        self.next = next;
+        window.activate_window();
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.next = None;
+        let _ = self
+            .parent
+            .update(cx, |_, parent, _| parent.activate_window());
+        window.dismiss_reusable();
+    }
+
+    fn primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entity) = self.player.upgrade() else {
+            return;
+        };
+        let player = entity.read(cx);
+        if player.is_spotify_ready() {
+            let next = self.next;
+            let parent = self.parent;
+            self.close(window, cx);
+            if let Some(mode) = next {
+                let _ = parent.update(cx, |_, owner, cx| {
+                    entity.update(cx, |player, cx| player.open_spotify(mode, owner, cx));
+                });
+            }
+        } else if !player.spotify_connecting {
+            entity.update(cx, |player, cx| player.connect_spotify(cx));
+        }
+    }
+}
+
+pub(crate) fn open_connection(
+    player: WeakEntity<Player>,
+    parent: AnyWindowHandle,
+    next: Option<Mode>,
+    cx: &mut App,
+) -> Task<gpui::Result<WindowHandle<Connection>>> {
+    let bounds = Bounds::centered(None, size(px(CONNECT_W as f32), px(CONNECT_H as f32)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: None,
+            window_decorations: Some(WindowDecorations::Client),
+            app_owns_titlebar_drag: true,
+            is_resizable: false,
+            window_background: WindowBackgroundAppearance::Transparent,
+            ..Default::default()
+        },
+        move |window, cx| {
+            window.set_window_title("Spotify Connection");
+            let source = player.upgrade();
+            let dialog = cx.new(|cx| {
+                if let Some(source) = source {
+                    cx.observe(&source, |_: &mut Connection, _, cx| cx.notify())
+                        .detach();
+                }
+                Connection {
+                    player,
+                    parent,
+                    focus: cx.focus_handle(),
+                    next,
+                }
+            });
+            let weak = dialog.downgrade();
+            window.on_window_should_close(cx, move |window, cx| {
+                let _ = weak.update(cx, |dialog, cx| dialog.close(window, cx));
+                false
+            });
+            dialog.update(cx, |dialog, cx| dialog.focus.focus(window, cx));
+            dialog
+        },
+    )
+}
+
+impl Render for Connection {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(entity) = self.player.upgrade() else {
+            return div().into_any_element();
+        };
+        let player = entity.read(cx);
+        let ready = player.is_spotify_ready();
+        let busy = !ready && player.spotify_connecting;
+        let theme = Theme::read(&player.skin, window.is_window_active());
+        let hint: SharedString = if ready {
+            "You can now play songs or add them to your playlist.".into()
+        } else if busy {
+            "Finish signing in in your browser, then come back here.".into()
+        } else if let Some(error) = player.spotify_message.clone() {
+            error.into()
+        } else {
+            "Sign in to your Spotify Premium account in your browser.".into()
+        };
+        let button = if ready && self.next.is_some() {
+            "Continue to playlist"
+        } else if ready {
+            "Done"
+        } else if busy {
+            "Connecting…"
+        } else {
+            "Connect Spotify"
+        };
+        div()
+            .id("spotify-connection")
+            .track_focus(&self.focus)
+            .relative()
+            .size_full()
+            .bg(rgb(theme.colors.background))
+            .font_family(theme.font.clone())
+            .text_color(rgb(theme.ink()))
+            .text_size(px(13.))
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                match event.keystroke.key.as_str() {
+                    "escape" => view.close(window, cx),
+                    "enter" => view.primary(window, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .child(theme.chrome(CONNECT_W, CONNECT_H))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right(px(24.))
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(rgb(theme.heading))
+                    .child("SPOTIFY CONNECTION")
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move()),
+            )
+            .child(
+                div()
+                    .id("spotify-connection-close")
+                    .role(Role::Button)
+                    .aria_label("Close")
+                    .absolute()
+                    .top(px(3.))
+                    .right(px(2.))
+                    .w(px(10.))
+                    .h(px(11.))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|view, _, window, cx| view.close(window, cx))),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(31.))
+                    .left(px(20.))
+                    .right(px(24.))
+                    .bottom(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(16.))
+                            .child(if ready {
+                                "Spotify connected"
+                            } else {
+                                "Connect to Spotify"
+                            }),
+                    )
+                    .child(div().flex_1().overflow_hidden().child(hint))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(6.))
+                            .when(!ready, |d| {
+                                d.child(theme.button("dismiss", "Close", true, false).on_click(
+                                    cx.listener(|view, _, window, cx| view.close(window, cx)),
+                                ))
+                            })
+                            .child(
+                                theme
+                                    .button("connect-continue", button, !busy, true)
+                                    .on_click(
+                                        cx.listener(|view, _, window, cx| view.primary(window, cx)),
+                                    ),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
 pub fn open(
     player: WeakEntity<Player>,
     parent: AnyWindowHandle,
@@ -765,6 +984,7 @@ pub fn open(
             ..Default::default()
         },
         move |window, cx| {
+            window.set_window_title("Add to Playlist");
             window.on_window_should_close(cx, move |window, cx| {
                 let _ = parent.update(cx, |_, owner, _| owner.activate_window());
                 window.dismiss_reusable();
@@ -1062,9 +1282,12 @@ impl Render for Library {
                                     true,
                                 )
                                 .on_click(cx.listener(|view, _, _, cx| {
-                                    let _ = view
-                                        .player
-                                        .update(cx, |player, cx| player.connect_spotify(cx));
+                                    let next = view.mode;
+                                    let _ = view.parent.update(cx, |_, owner, cx| {
+                                        let _ = view.player.update(cx, |player, cx| {
+                                            player.open_spotify_connection(Some(next), owner, cx);
+                                        });
+                                    });
                                 })),
                         )
                     })
@@ -1162,7 +1385,7 @@ impl Render for Library {
             .text_size(px(12.))
             .bg(rgb(theme.colors.background))
             .on_key_down(cx.listener(|view, event, window, cx| view.key(event, window, cx)))
-            .child(theme.chrome())
+            .child(theme.chrome(PICKER_W, PICKER_H))
             .child(
                 div()
                     .absolute()
